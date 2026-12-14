@@ -120,6 +120,7 @@ services:
       MAILJET_PARENT_API_KEY: ${MAILJET_PARENT_API_KEY:-dummy}
       MAILJET_PARENT_API_SECRET: ${MAILJET_PARENT_API_SECRET:-dummy}
       METRICS_PORT: 9465
+      EXTERNAL_API_KEY: ${EXTERNAL_API_KEY}
     secrets:
       - tenant_master_key
     volumes:
