@@ -5,13 +5,13 @@
 # Differences with docker-stack.yml:
 # - The databases are on stack crm-db-tenant (host crm-db-tenant_mysql-tenant:3306), reached over the `traefik`
 #   network: no `crm-db` and no `monitoring` network.
-# - Routers only for the hosts in ${CRM_HOST_RULE} (e.g. Host(`prueba1cx.flexxus.com.ar`), or
-#   Host(`a…`) || Host(`b…`)), NOT the `*cx.flexxus.com.ar` wildcard: the old per-client stacks still serve hosts of
+# - Routers only for the host in ${CRM_HOST} (e.g. prueba1cx.flexxus.com.ar; Traefik v2 takes more than one as
+#   a`,`b inside Host()), NOT the `*cx.flexxus.com.ar` wildcard: the old per-client stacks still serve hosts of
 #   that shape, and the wildcard routers (/api at priority 100, bk*cx at 200) would take their traffic.
 #   No crm-backend-host and no crm-hooks router (Meta / email-provider webhooks are not part of the test).
 # - Backend and worker pinned to ${NODE}: they share the local volume crm-app-uploads.
 #
-# Stack variables: BACKEND_IMAGE, FRONTEND_IMAGE (full refs, e.g. fabreguesm/omnicanalidad-backend-staging:1.0.7), NODE, CRM_HOST_RULE, TENANT_MASTER_KEY_ID, LOKI_URL, CLOUDFLARE_ZONE_ID,
+# Stack variables: BACKEND_IMAGE, FRONTEND_IMAGE (full refs, e.g. fabreguesm/omnicanalidad-backend-staging:1.0.7), NODE, CRM_HOST, TENANT_MASTER_KEY_ID, LOKI_URL, CLOUDFLARE_ZONE_ID,
 # CLOUDFLARE_ACCOUNT_ID, CLOUDFLARE_TUNNEL_ID; optional TRAEFIK_ENTRYPOINT (default web), LOG_LEVEL, META_APP_ID.
 # Only Swarm secret: tenant_master_key (the master key is read only from a file, never from a variable).
 # Required stack variables: CONTROL_DATABASE_URL, JWT_SECRET, EXTERNAL_API_KEY, HEALTH_TOKEN.
@@ -20,7 +20,7 @@
 
 services:
   backend:
-    image: fabreguesm/omnicanalidad-backend-staging:1.0.7
+    image: ${BACKEND_IMAGE:-fabreguesm/omnicanalidad-backend-staging:1.0.7}
     environment:
       PORT: 6011
       NODE_ENV: production
@@ -53,15 +53,17 @@ services:
       CLOUDFLARE_ACCOUNT_ID: ${CLOUDFLARE_ACCOUNT_ID:?CLOUDFLARE_ACCOUNT_ID is required}
       CLOUDFLARE_TUNNEL_ID: ${CLOUDFLARE_TUNNEL_ID:?CLOUDFLARE_TUNNEL_ID is required}
       CLOUDFLARE_TUNNEL_SERVICE: ${CLOUDFLARE_TUNNEL_SERVICE:-http://lb01.flexxus.com.ar}
-      BACKEND_INTERNAL_URL: http://crm-app-backend:6011
     secrets:
       - tenant_master_key
     volumes:
       - crm-app-uploads:/app/uploads
       - crm-app-logs:/app/logs
     networks:
-      - traefik
-      - crm-app-internal
+      traefik: {}
+      crm-app-internal:
+        # Stable name for the frontend whatever the stack is called (crm-app-internal is private to this stack).
+        aliases:
+          - crm-app-backend
     healthcheck:
       test: ["CMD", "node", "-e", "require('http').get('http://localhost:6011/health', (r) => {process.exit(r.statusCode === 200 ? 0 : 1)})"]
       interval: 30s
@@ -80,7 +82,7 @@ services:
         - traefik.enable=true
         - traefik.docker.network=traefik
         - traefik.http.services.crm-backend.loadbalancer.server.port=6011
-        - "traefik.http.routers.crm-backend.rule=(${CRM_HOST_RULE:?CRM_HOST_RULE is required}) && (PathPrefix(`/api`) || PathPrefix(`/socket.io`) || PathPrefix(`/uploads`) || PathPrefix(`/public`))"
+        - "traefik.http.routers.crm-backend.rule=Host(`${CRM_HOST:?CRM_HOST is required}`) && (PathPrefix(`/api`) || PathPrefix(`/socket.io`) || PathPrefix(`/uploads`) || PathPrefix(`/public`))"
         - traefik.http.routers.crm-backend.priority=100
         - traefik.http.routers.crm-backend.entrypoints=${TRAEFIK_ENTRYPOINT:-web}
         - traefik.http.routers.crm-backend.service=crm-backend
@@ -96,7 +98,7 @@ services:
         max-file: "3"
 
   worker:
-    image: fabreguesm/omnicanalidad-backend-staging:1.0.7
+    image: ${BACKEND_IMAGE:-fabreguesm/omnicanalidad-backend-staging:1.0.7}
     command: ["node", "dist/workers/index.js"]
     environment:
       NODE_ENV: production
@@ -118,7 +120,6 @@ services:
       MAILJET_PARENT_API_KEY: ${MAILJET_PARENT_API_KEY:-dummy}
       MAILJET_PARENT_API_SECRET: ${MAILJET_PARENT_API_SECRET:-dummy}
       METRICS_PORT: 9465
-      BACKEND_INTERNAL_URL: http://crm-app-backend:6011
     secrets:
       - tenant_master_key
     volumes:
@@ -156,13 +157,13 @@ services:
         max-file: "3"
 
   frontend:
-    image: fabreguesm/omnicanalidad-frontend-staging:1.0.7
+    image: ${FRONTEND_IMAGE:-fabreguesm/omnicanalidad-frontend-staging:1.0.7}
     environment:
       REACT_APP_API_URL: /api
       REACT_APP_SHOW_WORKFLOWS: ${REACT_APP_SHOW_WORKFLOWS:-true}
       REACT_APP_SHOW_RULES_BANNER: ${REACT_APP_SHOW_RULES_BANNER:-false}
       REACT_APP_SHOW_CRM: ${REACT_APP_SHOW_CRM:-true}
-      BACKEND_INTERNAL_URL: http://backend:6011
+      BACKEND_INTERNAL_URL: http://crm-app-backend:6011
     networks:
       - traefik
       - crm-app-internal
@@ -175,7 +176,7 @@ services:
         - traefik.enable=true
         - traefik.docker.network=traefik
         - traefik.http.services.crm-frontend.loadbalancer.server.port=80
-        - "traefik.http.routers.crm-frontend.rule=${CRM_HOST_RULE:?CRM_HOST_RULE is required}"
+        - "traefik.http.routers.crm-frontend.rule=Host(`${CRM_HOST:?CRM_HOST is required}`)"
         - traefik.http.routers.crm-frontend.priority=1
         - traefik.http.routers.crm-frontend.entrypoints=${TRAEFIK_ENTRYPOINT:-web}
         - traefik.http.routers.crm-frontend.service=crm-frontend
@@ -196,7 +197,11 @@ services:
     volumes:
       - crm-app-redis:/data
     networks:
-      - crm-app-internal
+      crm-app-internal:
+        # Stable name for REDIS_URL whatever the stack is called; the short name `redis` may resolve to another
+        # stack's Redis over the shared traefik network.
+        aliases:
+          - crm-app-redis
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 10s
