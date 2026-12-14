@@ -4,7 +4,7 @@
 #
 # Differences with docker-stack.yml:
 # - The databases are on stack crm-db-tenant (host crm-db-tenant_mysql-tenant:3306), reached over the `traefik`
-#   network: no `crm-db` and no `monitoring` network.
+#   network, the ONLY network of this stack (no crm-app-internal, no crm-db, no monitoring).
 # - Routers only for the host in ${CRM_HOST} (e.g. prueba1cx.flexxus.com.ar; Traefik v2 takes more than one as
 #   a`,`b inside Host()), NOT the `*cx.flexxus.com.ar` wildcard: the old per-client stacks still serve hosts of
 #   that shape, and the wildcard routers (/api at priority 100, bk*cx at 200) would take their traffic.
@@ -60,9 +60,8 @@ services:
       - crm-app-uploads:/app/uploads
       - crm-app-logs:/app/logs
     networks:
-      traefik: {}
-      crm-app-internal:
-        # Stable name for the frontend whatever the stack is called (crm-app-internal is private to this stack).
+      traefik:
+        # Stable, unique name for the frontend whatever the stack is called (the traefik network is shared).
         aliases:
           - crm-app-backend
     healthcheck:
@@ -82,6 +81,7 @@ services:
       labels:
         - traefik.enable=true
         - traefik.docker.network=traefik
+        - traefik.swarm.network=traefik
         - traefik.http.services.crm-backend.loadbalancer.server.port=6011
         - "traefik.http.routers.crm-backend.rule=Host(`${CRM_HOST:-prueba1cx.flexxus.com.ar}`) && (PathPrefix(`/api`) || PathPrefix(`/socket.io`) || PathPrefix(`/uploads`) || PathPrefix(`/public`))"
         - traefik.http.routers.crm-backend.priority=100
@@ -138,9 +138,8 @@ services:
       - crm-app-uploads:/app/uploads
       - crm-app-logs:/app/logs
     networks:
-      # traefik only to reach the databases (crm-db-tenant_mysql-tenant); the worker has no router.
+      # The only network: databases (crm-db-tenant_mysql-tenant) and Redis (crm-app-redis). No router.
       - traefik
-      - crm-app-internal
     healthcheck:
       test: ["CMD", "node", "-e", "const R=require('ioredis');const c=new R(process.env.REDIS_URL||'redis://redis:6379');c.get('workflow:worker:heartbeat').then(v=>{c.quit();process.exit(v&&Date.now()-Number(v)<120000?0:1)}).catch(()=>process.exit(1))"]
       interval: 60s
@@ -178,7 +177,6 @@ services:
       BACKEND_INTERNAL_URL: http://crm-app-backend:6011
     networks:
       - traefik
-      - crm-app-internal
     deploy:
       replicas: 1
       restart_policy:
@@ -187,6 +185,7 @@ services:
       labels:
         - traefik.enable=true
         - traefik.docker.network=traefik
+        - traefik.swarm.network=traefik
         - traefik.http.services.crm-frontend.loadbalancer.server.port=80
         - "traefik.http.routers.crm-frontend.rule=Host(`${CRM_HOST:-prueba1cx.flexxus.com.ar}`)"
         - traefik.http.routers.crm-frontend.priority=1
@@ -215,9 +214,9 @@ services:
     volumes:
       - crm-app-redis:/data
     networks:
-      crm-app-internal:
-        # Stable name for REDIS_URL whatever the stack is called; the short name `redis` may resolve to another
-        # stack's Redis over the shared traefik network.
+      traefik:
+        # Stable, unique name for REDIS_URL whatever the stack is called; the short name `redis` may resolve to
+        # another stack's Redis on this shared network. No port is published; no router (traefik.enable=false).
         aliases:
           - crm-app-redis
     healthcheck:
@@ -232,13 +231,13 @@ services:
           - ${NODE}
       restart_policy:
         condition: on-failure
+      labels:
+        - traefik.enable=false
 
 networks:
   traefik:
     external: true
     name: traefik
-  crm-app-internal:
-    driver: overlay
 
 volumes:
   crm-app-uploads:
