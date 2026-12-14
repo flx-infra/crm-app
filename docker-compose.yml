@@ -81,7 +81,6 @@ services:
       labels:
         - traefik.enable=true
         - traefik.docker.network=traefik
-        - traefik.swarm.network=traefik
         - traefik.http.services.crm-backend.loadbalancer.server.port=6011
         - "traefik.http.routers.crm-backend.rule=Host(`${CRM_HOST:-prueba1cx.flexxus.com.ar}`) && (PathPrefix(`/api`) || PathPrefix(`/socket.io`) || PathPrefix(`/uploads`) || PathPrefix(`/public`))"
         - traefik.http.routers.crm-backend.priority=100
@@ -185,7 +184,6 @@ services:
       labels:
         - traefik.enable=true
         - traefik.docker.network=traefik
-        - traefik.swarm.network=traefik
         - traefik.http.services.crm-frontend.loadbalancer.server.port=80
         - "traefik.http.routers.crm-frontend.rule=Host(`${CRM_HOST:-prueba1cx.flexxus.com.ar}`)"
         - traefik.http.routers.crm-frontend.priority=1
