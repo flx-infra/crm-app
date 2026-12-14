@@ -12,7 +12,8 @@
 # - Backend and worker pinned to ${NODE}: they share the local volume crm-app-uploads.
 #
 # Stack variables: BACKEND_IMAGE, FRONTEND_IMAGE (full refs, e.g. fabreguesm/omnicanalidad-backend-staging:1.0.7), NODE, CRM_HOST, TENANT_MASTER_KEY_ID, LOKI_URL, CLOUDFLARE_ZONE_ID,
-# CLOUDFLARE_ACCOUNT_ID, CLOUDFLARE_TUNNEL_ID; optional TRAEFIK_ENTRYPOINT (default web), LOG_LEVEL, META_APP_ID.
+# CLOUDFLARE_ACCOUNT_ID, CLOUDFLARE_TUNNEL_ID; optional TRAEFIK_ENTRYPOINT (default web), TRAEFIK_HTTPS_ENTRYPOINT
+# (default https), TRAEFIK_CERTRESOLVER (default myresolver), LOG_LEVEL, META_APP_ID.
 # Only Swarm secret: tenant_master_key (the master key is read only from a file, never from a variable).
 # Required stack variables: CONTROL_DATABASE_URL, JWT_SECRET, EXTERNAL_API_KEY, HEALTH_TOKEN.
 # Plain stack variables (default `dummy`, not used in the test): META_WEBHOOK_VERIFY_TOKEN, META_APP_SECRETS (must not be
@@ -86,6 +87,13 @@ services:
         - traefik.http.routers.crm-backend.priority=100
         - traefik.http.routers.crm-backend.entrypoints=${TRAEFIK_ENTRYPOINT:-web}
         - traefik.http.routers.crm-backend.service=crm-backend
+        # HTTPS twin (this Traefik redirects every http request to https): entrypoint `https`, resolver `myresolver`.
+        - "traefik.http.routers.crm-backend-https.rule=Host(`${CRM_HOST:-prueba1cx.flexxus.com.ar}`) && (PathPrefix(`/api`) || PathPrefix(`/socket.io`) || PathPrefix(`/uploads`) || PathPrefix(`/public`))"
+        - traefik.http.routers.crm-backend-https.priority=100
+        - traefik.http.routers.crm-backend-https.entrypoints=${TRAEFIK_HTTPS_ENTRYPOINT:-https}
+        - traefik.http.routers.crm-backend-https.tls=true
+        - traefik.http.routers.crm-backend-https.tls.certresolver=${TRAEFIK_CERTRESOLVER:-myresolver}
+        - traefik.http.routers.crm-backend-https.service=crm-backend
     logging:
       driver: loki
       options:
@@ -184,6 +192,12 @@ services:
         - traefik.http.routers.crm-frontend.priority=1
         - traefik.http.routers.crm-frontend.entrypoints=${TRAEFIK_ENTRYPOINT:-web}
         - traefik.http.routers.crm-frontend.service=crm-frontend
+        - "traefik.http.routers.crm-frontend-https.rule=Host(`${CRM_HOST:-prueba1cx.flexxus.com.ar}`)"
+        - traefik.http.routers.crm-frontend-https.priority=1
+        - traefik.http.routers.crm-frontend-https.entrypoints=${TRAEFIK_HTTPS_ENTRYPOINT:-https}
+        - traefik.http.routers.crm-frontend-https.tls=true
+        - traefik.http.routers.crm-frontend-https.tls.certresolver=${TRAEFIK_CERTRESOLVER:-myresolver}
+        - traefik.http.routers.crm-frontend-https.service=crm-frontend
     logging:
       driver: loki
       options:
