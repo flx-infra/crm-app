@@ -4,7 +4,8 @@
 #
 # Differences with docker-stack.yml:
 # - The databases are on stack crm-db-tenant (host crm-db-tenant_mysql-tenant:3306), reached over the `traefik`
-#   network, the ONLY network of this stack (no crm-app-internal, no crm-db, no monitoring).
+#   network (Swarm name `traefik-network`, 172.27.0.0/16: the one Traefik is on; the overlay called `traefik`,
+#   172.28.0.0/16, is NOT reachable from Traefik), the ONLY network of this stack (no crm-app-internal, no crm-db, no monitoring).
 # - Routers only for the host in ${CRM_HOST} (e.g. prueba1cx.flexxus.com.ar; Traefik v2 takes more than one as
 #   a`,`b inside Host()), NOT the `*cx.flexxus.com.ar` wildcard: the old per-client stacks still serve hosts of
 #   that shape, and the wildcard routers (/api at priority 100, bk*cx at 200) would take their traffic.
@@ -80,7 +81,7 @@ services:
         max_attempts: 3
       labels:
         - traefik.enable=true
-        - traefik.docker.network=traefik
+        - traefik.docker.network=traefik-network
         - traefik.http.services.crm-backend.loadbalancer.server.port=6011
         - "traefik.http.routers.crm-backend.rule=Host(`${CRM_HOST:-prueba1cx.flexxus.com.ar}`) && (PathPrefix(`/api`) || PathPrefix(`/socket.io`) || PathPrefix(`/uploads`) || PathPrefix(`/public`))"
         - traefik.http.routers.crm-backend.priority=100
@@ -183,7 +184,7 @@ services:
         max_attempts: 3
       labels:
         - traefik.enable=true
-        - traefik.docker.network=traefik
+        - traefik.docker.network=traefik-network
         - traefik.http.services.crm-frontend.loadbalancer.server.port=80
         - "traefik.http.routers.crm-frontend.rule=Host(`${CRM_HOST:-prueba1cx.flexxus.com.ar}`)"
         - traefik.http.routers.crm-frontend.priority=1
@@ -235,7 +236,7 @@ services:
 networks:
   traefik:
     external: true
-    name: traefik
+    name: traefik-network
 
 volumes:
   crm-app-uploads:
