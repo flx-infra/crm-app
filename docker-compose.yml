@@ -1,0 +1,228 @@
+# CRM-1167 (MT-24.3) — the shared application stack, Portainer variant of docker-stack.yml (stack `crm-app`).
+# ONE backend, worker, frontend and Redis for every tenant; the tenant of each request comes from its host
+# (`tenant_hosts` in the control database). Runbook: docs/runbooks/single-stack.md.
+#
+# Differences with docker-stack.yml:
+# - The databases are on stack crm-db-tenant (host crm-db-tenant_mysql-tenant:3306), reached over the `traefik`
+#   network: no `crm-db` and no `monitoring` network.
+# - Routers only for the hosts in ${CRM_HOST_RULE} (e.g. Host(`prueba1cx.flexxus.com.ar`), or
+#   Host(`a…`) || Host(`b…`)), NOT the `*cx.flexxus.com.ar` wildcard: the old per-client stacks still serve hosts of
+#   that shape, and the wildcard routers (/api at priority 100, bk*cx at 200) would take their traffic.
+#   No crm-backend-host and no crm-hooks router (Meta / email-provider webhooks are not part of the test).
+# - Backend and worker pinned to ${NODE}: they share the local volume crm-app-uploads.
+#
+# Stack variables: BACKEND_IMAGE, FRONTEND_IMAGE (full refs, e.g. fabreguesm/omnicanalidad-backend-staging:1.0.7), NODE, CRM_HOST_RULE, TENANT_MASTER_KEY_ID, LOKI_URL, CLOUDFLARE_ZONE_ID,
+# CLOUDFLARE_ACCOUNT_ID, CLOUDFLARE_TUNNEL_ID; optional TRAEFIK_ENTRYPOINT (default web), LOG_LEVEL, META_APP_ID.
+# Only Swarm secret: tenant_master_key (the master key is read only from a file, never from a variable).
+# Required stack variables: CONTROL_DATABASE_URL, JWT_SECRET, EXTERNAL_API_KEY, HEALTH_TOKEN.
+# Plain stack variables (default `dummy`, not used in the test): META_WEBHOOK_VERIFY_TOKEN, META_APP_SECRETS (must not be
+# empty: the API refuses to boot without a Meta app secret), MAILJET_PARENT_API_KEY / _SECRET, CLOUDFLARE_API_TOKEN.
+
+services:
+  backend:
+    image: fabreguesm/omnicanalidad-backend-staging:1.0.7
+    environment:
+      PORT: 6011
+      NODE_ENV: production
+      TZ: America/Argentina/Buenos_Aires
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      NODE_OPTIONS: ${NODE_OPTIONS:---max-old-space-size=1024}
+      REDIS_URL: redis://redis:6379
+      UPLOADS_DIR: /app/uploads
+      TENANT_DEFAULT_ENABLED: "false"
+      TENANT_HOST_SUFFIX: cx.flexxus.com.ar
+      MIGRATE_ON_START: "false"
+      METRICS_PORT: 9464
+      HEALTH_TOKEN: ${HEALTH_TOKEN:?HEALTH_TOKEN is required}
+      CONTROL_DATABASE_URL: ${CONTROL_DATABASE_URL:?CONTROL_DATABASE_URL is required}
+      TENANT_MASTER_KEY_FILE: /run/secrets/tenant_master_key
+      TENANT_MASTER_KEY_ID: ${TENANT_MASTER_KEY_ID:?TENANT_MASTER_KEY_ID is required}
+      JWT_SECRET: ${JWT_SECRET:?JWT_SECRET is required}
+      EXTERNAL_API_KEY: ${EXTERNAL_API_KEY:?EXTERNAL_API_KEY is required}
+      ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-https://crm-hooks.flexxus.com.ar}
+      PROVIDER_WEBHOOK_BASE_URL: https://crm-hooks.flexxus.com.ar
+      META_WEBHOOK_VERIFY_TOKEN: ${META_WEBHOOK_VERIFY_TOKEN:-dummy}
+      META_APP_SECRETS: ${META_APP_SECRETS:-dummy}
+      META_APP_ID: ${META_APP_ID:-}
+      META_GRAPH_API_VERSION: ${META_GRAPH_API_VERSION:-v21.0}
+      PROVIDER_PROVISIONING_DRIVER: ${PROVIDER_PROVISIONING_DRIVER:-mailjet}
+      MAILJET_PARENT_API_KEY: ${MAILJET_PARENT_API_KEY:-dummy}
+      MAILJET_PARENT_API_SECRET: ${MAILJET_PARENT_API_SECRET:-dummy}
+      CLOUDFLARE_API_TOKEN: ${CLOUDFLARE_API_TOKEN:-dummy}
+      CLOUDFLARE_ZONE_ID: ${CLOUDFLARE_ZONE_ID:?CLOUDFLARE_ZONE_ID is required}
+      CLOUDFLARE_ACCOUNT_ID: ${CLOUDFLARE_ACCOUNT_ID:?CLOUDFLARE_ACCOUNT_ID is required}
+      CLOUDFLARE_TUNNEL_ID: ${CLOUDFLARE_TUNNEL_ID:?CLOUDFLARE_TUNNEL_ID is required}
+      CLOUDFLARE_TUNNEL_SERVICE: ${CLOUDFLARE_TUNNEL_SERVICE:-http://lb01.flexxus.com.ar}
+    secrets:
+      - tenant_master_key
+    volumes:
+      - crm-app-uploads:/app/uploads
+      - crm-app-logs:/app/logs
+    networks:
+      - traefik
+      - crm-app-internal
+    healthcheck:
+      test: ["CMD", "node", "-e", "require('http').get('http://localhost:6011/health', (r) => {process.exit(r.statusCode === 200 ? 0 : 1)})"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 120s
+    deploy:
+      replicas: 1
+      placement:
+        constraints:
+          - ${NODE}
+      restart_policy:
+        condition: on-failure
+        max_attempts: 3
+      labels:
+        - traefik.enable=true
+        - traefik.docker.network=traefik
+        - traefik.http.services.crm-backend.loadbalancer.server.port=6011
+        - "traefik.http.routers.crm-backend.rule=(${CRM_HOST_RULE:?CRM_HOST_RULE is required}) && (PathPrefix(`/api`) || PathPrefix(`/socket.io`) || PathPrefix(`/uploads`) || PathPrefix(`/public`))"
+        - traefik.http.routers.crm-backend.priority=100
+        - traefik.http.routers.crm-backend.entrypoints=${TRAEFIK_ENTRYPOINT:-web}
+        - traefik.http.routers.crm-backend.service=crm-backend
+    logging:
+      driver: loki
+      options:
+        loki-url: ${LOKI_URL}
+        loki-batch-size: "100"
+        loki-retries: "2"
+        loki-max-backoff: "1s"
+        loki-timeout: "5s"
+        max-size: "50m"
+        max-file: "3"
+
+  worker:
+    image: fabreguesm/omnicanalidad-backend-staging:1.0.7
+    command: ["node", "dist/workers/index.js"]
+    environment:
+      NODE_ENV: production
+      TZ: America/Argentina/Buenos_Aires
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      NODE_OPTIONS: ${NODE_OPTIONS:---max-old-space-size=1024}
+      REDIS_URL: redis://redis:6379
+      UPLOADS_DIR: /app/uploads
+      TENANT_DEFAULT_ENABLED: "false"
+      TENANT_HOST_SUFFIX: cx.flexxus.com.ar
+      CONTROL_DATABASE_URL: ${CONTROL_DATABASE_URL:?CONTROL_DATABASE_URL is required}
+      TENANT_MASTER_KEY_FILE: /run/secrets/tenant_master_key
+      TENANT_MASTER_KEY_ID: ${TENANT_MASTER_KEY_ID:?TENANT_MASTER_KEY_ID is required}
+      JWT_SECRET: ${JWT_SECRET:?JWT_SECRET is required}
+      PROVIDER_WEBHOOK_BASE_URL: https://crm-hooks.flexxus.com.ar
+      META_WEBHOOK_VERIFY_TOKEN: ${META_WEBHOOK_VERIFY_TOKEN:-dummy}
+      META_GRAPH_API_VERSION: ${META_GRAPH_API_VERSION:-v21.0}
+      PROVIDER_PROVISIONING_DRIVER: ${PROVIDER_PROVISIONING_DRIVER:-mailjet}
+      MAILJET_PARENT_API_KEY: ${MAILJET_PARENT_API_KEY:-dummy}
+      MAILJET_PARENT_API_SECRET: ${MAILJET_PARENT_API_SECRET:-dummy}
+      METRICS_PORT: 9465
+    secrets:
+      - tenant_master_key
+    volumes:
+      - crm-app-uploads:/app/uploads
+      - crm-app-logs:/app/logs
+    networks:
+      # traefik only to reach the databases (crm-db-tenant_mysql-tenant); the worker has no router.
+      - traefik
+      - crm-app-internal
+    healthcheck:
+      test: ["CMD", "node", "-e", "const R=require('ioredis');const c=new R(process.env.REDIS_URL||'redis://redis:6379');c.get('workflow:worker:heartbeat').then(v=>{c.quit();process.exit(v&&Date.now()-Number(v)<120000?0:1)}).catch(()=>process.exit(1))"]
+      interval: 60s
+      timeout: 10s
+      retries: 3
+      start_period: 40s
+    deploy:
+      replicas: 1
+      placement:
+        constraints:
+          - ${NODE}
+      restart_policy:
+        condition: on-failure
+        max_attempts: 3
+      labels:
+        - traefik.enable=false
+    logging:
+      driver: loki
+      options:
+        loki-url: ${LOKI_URL}
+        loki-batch-size: "100"
+        loki-retries: "2"
+        loki-max-backoff: "1s"
+        loki-timeout: "5s"
+        max-size: "50m"
+        max-file: "3"
+
+  frontend:
+    image: fabreguesm/omnicanalidad-frontend-staging:1.0.7
+    environment:
+      REACT_APP_API_URL: /api
+      REACT_APP_SHOW_WORKFLOWS: ${REACT_APP_SHOW_WORKFLOWS:-true}
+      REACT_APP_SHOW_RULES_BANNER: ${REACT_APP_SHOW_RULES_BANNER:-false}
+      REACT_APP_SHOW_CRM: ${REACT_APP_SHOW_CRM:-true}
+      BACKEND_INTERNAL_URL: http://backend:6011
+    networks:
+      - traefik
+      - crm-app-internal
+    deploy:
+      replicas: 1
+      restart_policy:
+        condition: on-failure
+        max_attempts: 3
+      labels:
+        - traefik.enable=true
+        - traefik.docker.network=traefik
+        - traefik.http.services.crm-frontend.loadbalancer.server.port=80
+        - "traefik.http.routers.crm-frontend.rule=${CRM_HOST_RULE:?CRM_HOST_RULE is required}"
+        - traefik.http.routers.crm-frontend.priority=1
+        - traefik.http.routers.crm-frontend.entrypoints=${TRAEFIK_ENTRYPOINT:-web}
+        - traefik.http.routers.crm-frontend.service=crm-frontend
+    logging:
+      driver: loki
+      options:
+        loki-url: ${LOKI_URL}
+        loki-batch-size: "100"
+        loki-retries: "2"
+        loki-max-backoff: "1s"
+        loki-timeout: "5s"
+        max-size: "50m"
+        max-file: "3"
+
+  redis:
+    image: redis:7.2-alpine
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - crm-app-redis:/data
+    networks:
+      - crm-app-internal
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    deploy:
+      replicas: 1
+      placement:
+        constraints:
+          - ${NODE}
+      restart_policy:
+        condition: on-failure
+
+networks:
+  traefik:
+    external: true
+    name: traefik
+  crm-app-internal:
+    driver: overlay
+
+volumes:
+  crm-app-uploads:
+    name: crm-app-uploads
+  crm-app-logs:
+    name: crm-app-logs
+  crm-app-redis:
+    name: crm-app-redis
+
+secrets:
+  tenant_master_key:
+    external: true
