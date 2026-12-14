@@ -82,7 +82,7 @@ services:
         - traefik.enable=true
         - traefik.docker.network=traefik
         - traefik.http.services.crm-backend.loadbalancer.server.port=6011
-        - "traefik.http.routers.crm-backend.rule=Host(`${CRM_HOST:?CRM_HOST is required}`) && (PathPrefix(`/api`) || PathPrefix(`/socket.io`) || PathPrefix(`/uploads`) || PathPrefix(`/public`))"
+        - "traefik.http.routers.crm-backend.rule=Host(`${CRM_HOST:-prueba1cx.flexxus.com.ar}`) && (PathPrefix(`/api`) || PathPrefix(`/socket.io`) || PathPrefix(`/uploads`) || PathPrefix(`/public`))"
         - traefik.http.routers.crm-backend.priority=100
         - traefik.http.routers.crm-backend.entrypoints=${TRAEFIK_ENTRYPOINT:-web}
         - traefik.http.routers.crm-backend.service=crm-backend
@@ -113,14 +113,17 @@ services:
       TENANT_MASTER_KEY_FILE: /run/secrets/tenant_master_key
       TENANT_MASTER_KEY_ID: ${TENANT_MASTER_KEY_ID:?TENANT_MASTER_KEY_ID is required}
       JWT_SECRET: ${JWT_SECRET:?JWT_SECRET is required}
+      # The worker loads config/environment.ts, which refuses to boot without it.
+      EXTERNAL_API_KEY: ${EXTERNAL_API_KEY:?EXTERNAL_API_KEY is required}
       PROVIDER_WEBHOOK_BASE_URL: https://crm-hooks.flexxus.com.ar
       META_WEBHOOK_VERIFY_TOKEN: ${META_WEBHOOK_VERIFY_TOKEN:-dummy}
+      # Same check in config/environment.ts: at least one Meta app secret, or no boot.
+      META_APP_SECRETS: ${META_APP_SECRETS:-dummy}
       META_GRAPH_API_VERSION: ${META_GRAPH_API_VERSION:-v21.0}
       PROVIDER_PROVISIONING_DRIVER: ${PROVIDER_PROVISIONING_DRIVER:-mailjet}
       MAILJET_PARENT_API_KEY: ${MAILJET_PARENT_API_KEY:-dummy}
       MAILJET_PARENT_API_SECRET: ${MAILJET_PARENT_API_SECRET:-dummy}
       METRICS_PORT: 9465
-      EXTERNAL_API_KEY: ${EXTERNAL_API_KEY}
     secrets:
       - tenant_master_key
     volumes:
@@ -177,7 +180,7 @@ services:
         - traefik.enable=true
         - traefik.docker.network=traefik
         - traefik.http.services.crm-frontend.loadbalancer.server.port=80
-        - "traefik.http.routers.crm-frontend.rule=Host(`${CRM_HOST:?CRM_HOST is required}`)"
+        - "traefik.http.routers.crm-frontend.rule=Host(`${CRM_HOST:-prueba1cx.flexxus.com.ar}`)"
         - traefik.http.routers.crm-frontend.priority=1
         - traefik.http.routers.crm-frontend.entrypoints=${TRAEFIK_ENTRYPOINT:-web}
         - traefik.http.routers.crm-frontend.service=crm-frontend
